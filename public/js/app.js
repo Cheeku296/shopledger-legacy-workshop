@@ -37,6 +37,16 @@ function fmtMoney(n) {
   return '₹' + val.toFixed(2);
 }
 
+function fmtBilledMoney(n, field, row) {
+  var status = row['billed' + field.charAt(0).toUpperCase() + field.slice(1) + 'Status'];
+  if (!status && row.incompleteFields && row.incompleteFields.indexOf(field) !== -1) {
+    status = 'inferred';
+  }
+  var label = status === 'estimated' ? ' (estimate)' :
+    (status === 'inferred' ? ' (inferred)' : '');
+  return fmtMoney(n) + (label ? '<small>' + label + '</small>' : '');
+}
+
 function loadDashboardSummary() {
   get('/api/reports/dashboard', function (data) {
     if (!data || !data.summary) return;
@@ -65,12 +75,13 @@ function loadDashboardSummary() {
 
     if (s.reconciliationMismatchCount > 0) {
       alertBtn.className = 'alert-chip';
-      alertText.textContent = s.reconciliationMismatchCount + ' Invoice GST Mismatches (Δ ' + fmtMoney(s.reconciliationTotalDelta) + ')';
+      alertText.textContent = s.reconciliationMismatchCount + ' Invoice Records Need Review (' +
+        (s.reconciliationIncompleteCount || 0) + ' incomplete; Δ ' + fmtMoney(s.reconciliationTotalDelta) + ')';
       badgeAudit.className = 'tab-badge warn';
       badgeAudit.textContent = s.reconciliationMismatchCount;
     } else {
       alertBtn.className = 'alert-chip ok';
-      alertText.textContent = 'Invoices & Ledger Balanced';
+      alertText.textContent = 'Invoice & Ledger Aggregates Match';
       badgeAudit.className = 'tab-badge ok';
       badgeAudit.textContent = 'OK';
     }
@@ -390,34 +401,41 @@ function loadGstReconciliation() {
     var pill = document.getElementById('recon-summary-pill');
     if (data.mismatchCount > 0) {
       pill.className = 'status-pill cancelled';
-      pill.textContent = data.mismatchCount + ' of ' + data.totalChecked + ' Orders Mismatched (Δ ' + fmtMoney(data.totalDelta) + ')';
+      pill.textContent = data.mismatchCount + ' of ' + data.totalChecked + ' Orders Need Review (' +
+        data.incompleteCount + ' incomplete; Δ ' + fmtMoney(data.totalDelta) + ')';
     } else {
       pill.className = 'status-pill completed';
-      pill.textContent = 'All ' + data.totalChecked + ' Active Invoices Balanced';
+      pill.textContent = 'All ' + data.totalChecked + ' Active Invoice Aggregates Match';
     }
 
     var html = '';
     for (var i = 0; i < data.rows.length; i++) {
       var r = data.rows[i];
       var badge = r.matched
-        ? '<span class="status-pill completed">Matched</span>'
-        : '<span class="status-pill cancelled">Mismatch</span>';
+        ? '<span class="status-pill completed">Aggregates Match</span>'
+        : (r.incomplete
+          ? '<span class="status-pill pending">Incomplete</span>'
+          : '<span class="status-pill cancelled">Mismatch</span>');
 
-      var deltaStr = (r.delta > 0 ? '+' : '') + fmtMoney(r.delta);
-      var deltaStyle = r.matched ? 'color:#15803d' : 'color:#b91c1c;font-weight:700';
+      var estimatedDelta = r.billedTotalStatus === 'estimated';
+      var deltaStr = (r.recalculatedDelta > 0 ? '+' : '') + fmtMoney(r.recalculatedDelta) +
+        (estimatedDelta ? ' (estimate; excluded from summary)' : '');
+      var deltaStyle = estimatedDelta ? 'color:#64748b' :
+        (r.matched ? 'color:#15803d' : 'color:#b91c1c;font-weight:700');
 
       html += '<tr>' +
         '<td><a class="btn-link" href="/orders/' + r.orderId + '/invoice" target="_blank">#' + r.orderId + ' &nearr;</a></td>' +
         '<td>' + r.date + '</td>' +
         '<td>' + r.customer + '</td>' +
         '<td>' + (r.coupon ? '<span class="gst-badge">' + r.coupon + '</span>' : '-') + '</td>' +
-        '<td class="r">' + fmtMoney(r.ledgerSubtotal) + '</td>' +
-        '<td class="r">-' + fmtMoney(r.ledgerDiscount) + '</td>' +
-        '<td class="r">' + fmtMoney(r.ledgerTax) + '</td>' +
-        '<td class="r"><strong>' + fmtMoney(r.ledgerTotal) + '</strong></td>' +
-        '<td class="r">-' + fmtMoney(r.invoiceDiscount) + '</td>' +
-        '<td class="r">' + fmtMoney(r.invoiceTax) + '</td>' +
-        '<td class="r"><strong>' + fmtMoney(r.invoiceTotal) + '</strong></td>' +
+        '<td class="r">' + fmtBilledMoney(r.billedSubtotal, 'subtotal', r) + '</td>' +
+        '<td class="r">-' + fmtBilledMoney(r.billedDiscount, 'discount', r) + '</td>' +
+        '<td class="r">' + fmtBilledMoney(r.billedTax, 'tax', r) + '</td>' +
+        '<td class="r"><strong>' + fmtBilledMoney(r.billedTotal, 'total', r) + '</strong></td>' +
+        '<td class="r">' + fmtMoney(r.recalculatedSubtotal) + '</td>' +
+        '<td class="r">-' + fmtMoney(r.recalculatedDiscount) + '</td>' +
+        '<td class="r">' + fmtMoney(r.recalculatedTax) + '</td>' +
+        '<td class="r"><strong>' + fmtMoney(r.recalculatedTotal) + '</strong></td>' +
         '<td class="r" style="' + deltaStyle + '">' + deltaStr + '</td>' +
         '<td>' + badge + '</td>' +
         '</tr>';
